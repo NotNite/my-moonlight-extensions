@@ -132,25 +132,39 @@ function getProperty(element: HTMLElement, prop: ImageViewerCSSProperty) {
 }
 
 function setProperty(element: HTMLElement, prop: ImageViewerCSSProperty, value: number) {
-  element.style.setProperty(properties[prop], `${value}${suffixes[prop]}`);
+  // Land the image on whole device pixels
+  let snapped = value;
+  if (prop === "x" || prop === "y") {
+    const ratio = window.devicePixelRatio || 1;
+    snapped = Math.round(value * ratio) / ratio;
+  }
+
+  element.style.setProperty(properties[prop], `${snapped}${suffixes[prop]}`);
 }
 
 function calculateScale(zoom: number) {
   return 2 ** (zoom * ZOOM_SCALE);
 }
 
+function displaySize(width: number, height: number) {
+  const ratio = window.devicePixelRatio || 1;
+  return { width: width / ratio, height: height / ratio };
+}
+
 export default function ImageViewer({
   proxyUrl,
   url,
   original,
-  width,
-  height,
+  width: naturalWidth,
+  height: naturalHeight,
   alt,
   type,
   animated,
   sourceMetadata,
   currentIndex
 }: Props) {
+  const { width, height } = displaySize(naturalWidth, naturalHeight);
+
   const initialZoom = calculateInitialZoom(width, height);
   const minZoom = initialZoom - MAX_ZOOM;
 
@@ -290,8 +304,8 @@ export default function ImageViewer({
             src={src}
             width={width}
             height={height}
-            naturalWidth={width}
-            naturalHeight={height}
+            naturalWidth={naturalWidth}
+            naturalHeight={naturalHeight}
             maxWidth={width}
             maxHeight={height}
             poster={poster}
@@ -439,7 +453,7 @@ export default function ImageViewer({
 
           <HeaderBar.Divider />
 
-          <Text variant="text-sm/medium">{`${width}x${height}`}</Text>
+          <Text variant="text-sm/medium">{`${naturalWidth}x${naturalHeight}`}</Text>
 
           {sourceMetadata?.identifier?.size ? (
             <>

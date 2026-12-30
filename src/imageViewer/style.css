@@ -34,6 +34,7 @@
 
   transform: scale(var(--image-viewer-scale)) translate(var(--image-viewer-x), var(--image-viewer-y))
     rotate(var(--image-viewer-rotate));
+  touch-action: none;
 }
 
 .imageViewer-container,

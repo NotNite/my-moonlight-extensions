@@ -159,7 +159,7 @@ export default function ImageViewer({
   const [zoomEdit, setZoomEdit] = React.useState(100);
   const wrapperRef = React.useRef<HTMLDivElement>(null);
   const scaleRef = React.useRef(0);
-  const draggingRef = React.useRef(false);
+  const pointersRef = React.useRef(new Map<number, { x: number; y: number }>());
 
   // update this non-reactive ref for the callbacks
   scaleRef.current = calculateScale(zoom);
@@ -221,28 +221,72 @@ export default function ImageViewer({
 
   // Important to keep in mind that this creates a new callback (and thus new event listeners) when the inputs change
   // so if it used `zoom` instead of `scaleRef` it would recreate the events every time you zoomed lol
-  const handleMouseMove = React.useCallback(
-    (e: MouseEvent) => {
-      if (!draggingRef.current || wrapperRef.current == null) return;
+  const handlePointerMove = React.useCallback(
+    (e: PointerEvent) => {
+      const pointers = pointersRef.current;
+      if (!pointers.has(e.pointerId) || wrapperRef.current == null) return;
 
-      const x = getProperty(wrapperRef.current, "x") ?? 0;
-      const y = getProperty(wrapperRef.current, "y") ?? 0;
-      const scale = scaleRef.current;
+      let diffX = 0;
+      let diffY = 0;
 
-      const diffX = e.movementX / scale;
-      const diffY = e.movementY / scale;
+      if (pointers.size === 1) {
+        const prev = pointers.get(e.pointerId)!;
+        diffX = e.clientX - prev.x;
+        diffY = e.clientY - prev.y;
+        pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      } else if (pointers.size === 2) {
+        const entries = Array.from(pointers.entries());
+        const [idA, ptA] = entries[0];
+        const [idB, ptB] = entries[1];
 
-      setProperty(wrapperRef.current, "x", x + diffX);
-      setProperty(wrapperRef.current, "y", y + diffY);
+        const prevDistance = Math.hypot(ptA.x - ptB.x, ptA.y - ptB.y);
+        const prevMidX = (ptA.x + ptB.x) / 2;
+        const prevMidY = (ptA.y + ptB.y) / 2;
+
+        const nextPoint = { x: e.clientX, y: e.clientY };
+        pointers.set(e.pointerId, nextPoint);
+
+        const currA = idA === e.pointerId ? nextPoint : ptA;
+        const currB = idB === e.pointerId ? nextPoint : ptB;
+
+        const currDistance = Math.hypot(currA.x - currB.x, currA.y - currB.y);
+        const currMidX = (currA.x + currB.x) / 2;
+        const currMidY = (currA.y + currB.y) / 2;
+
+        diffX = currMidX - prevMidX;
+        diffY = currMidY - prevMidY;
+
+        if (prevDistance > 0 && currDistance > 0) {
+          const delta = Math.log2(currDistance / prevDistance) / ZOOM_SCALE;
+          if (delta !== 0) {
+            setZoom((zoom) => Math.min(MAX_ZOOM, Math.max(minZoom, zoom + delta)));
+          }
+        }
+      }
+
+      if (diffX !== 0 || diffY !== 0) {
+        const x = getProperty(wrapperRef.current, "x") ?? 0;
+        const y = getProperty(wrapperRef.current, "y") ?? 0;
+        const scale = scaleRef.current;
+
+        setProperty(wrapperRef.current, "x", x + diffX / scale);
+        setProperty(wrapperRef.current, "y", y + diffY / scale);
+      }
     },
-    [draggingRef, wrapperRef, scaleRef]
+    [minZoom]
   );
-  const handleMouseDown = React.useCallback(() => {
-    draggingRef.current = true;
-  }, [draggingRef]);
-  const handleMouseUp = React.useCallback(() => {
-    draggingRef.current = false;
-  }, [draggingRef]);
+  const handlePointerDown = React.useCallback((e: PointerEvent) => {
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    const pointers = pointersRef.current;
+    if (pointers.size >= 2 && !pointers.has(e.pointerId)) return;
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  }, []);
+  const handlePointerUp = React.useCallback((e: PointerEvent) => {
+    pointersRef.current.delete(e.pointerId);
+  }, []);
+  const clearPointers = React.useCallback(() => {
+    pointersRef.current.clear();
+  }, []);
   const handleWheel = React.useCallback(
     (e: WheelEvent) => {
       setZoom((zoom) => {
@@ -258,18 +302,23 @@ export default function ImageViewer({
     const wrapper = wrapperRef.current;
     if (!wrapper) return;
 
-    wrapper.addEventListener("mousedown", handleMouseDown);
-    document.addEventListener("mousemove", handleMouseMove);
-    document.addEventListener("mouseup", handleMouseUp);
+    wrapper.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("pointermove", handlePointerMove);
+    document.addEventListener("pointerup", handlePointerUp);
+    document.addEventListener("pointercancel", handlePointerUp);
     document.addEventListener("wheel", handleWheel);
+    window.addEventListener("blur", clearPointers);
 
     return () => {
-      wrapper.removeEventListener("mousedown", handleMouseDown);
-      document.removeEventListener("mousemove", handleMouseMove);
-      document.removeEventListener("mouseup", handleMouseUp);
+      wrapper.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("pointermove", handlePointerMove);
+      document.removeEventListener("pointerup", handlePointerUp);
+      document.removeEventListener("pointercancel", handlePointerUp);
       document.removeEventListener("wheel", handleWheel);
+      window.removeEventListener("blur", clearPointers);
+      pointersRef.current.clear();
     };
-  }, [wrapperRef, handleMouseDown, handleMouseMove, handleMouseUp, handleWheel]);
+  }, [wrapperRef, handlePointerDown, handlePointerMove, handlePointerUp, clearPointers, handleWheel]);
 
   return (
     <div className="imageViewer">
